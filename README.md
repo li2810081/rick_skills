@@ -19,5 +19,8 @@ Rick 的个人 Agent Skills 公共仓库（personal, public agent skills）。
 | rick-dev | 个人开发助理：需求澄清、BD 任务、验证取证、修复到 PR、跨 Agent 恢复、版本交付与部署核验；含使用指南和本地检查脚本 | [skills/rick-dev](skills/rick-dev/) |
 | gm030-agent-dev | 多 Agent 开发编排：Codex 设计、ZCode 实现、Hermes 调度验收；七步循环、防重复派发、超时与恢复核对、可选 worktree 并行 | [skills/gm030-agent-dev](skills/gm030-agent-dev/) |
 | nsis-pack | NSIS 封包能力：把任意 Windows 应用构建产物（来源不限）封装成专业安装包——安装/升级覆盖/卸载/快捷方式/静默安装/版本元数据，模板真机验证全链路通过，附发布仪式与 13 条实战踩坑 | [skills/nsis-pack](skills/nsis-pack/) |
+| mashup-pipeline | 混剪成片流水线：剪辑单 → 切段/拼接/字幕/混音一站式出片，支持自动避废段、模糊去水印、原声开关与确定性输出 | [skills/mashup-pipeline](skills/mashup-pipeline/) |
+| video-mashup-tagger | 视频素材打标索引：增量扫描出 video_meta.csv、批量抽帧拼图、产出 index.csv（可用区间/景别/动作/废段），操作自动留痕 | [skills/video-mashup-tagger](skills/video-mashup-tagger/) |
+| video-bgm-local | BGM 与配音：ComfyUI 生成配乐、IndexTTS2 零样本克隆配音并按目标语速校正、混入视频（HTTP 取件，无需共享盘） | [skills/video-bgm-local](skills/video-bgm-local/) |
 
 > 索引由 `rick-skill-pub` 在每次发布时自动维护。
