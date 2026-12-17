@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rick Mission Command · 任务式指挥"
+  short_description: "用自定义口令与检查频率，在 Issue 中指派任务、接单、交接和验收"
+  default_prompt: "使用 $rick-mission-command 为当前项目约定 Agent、派单口令、授权人和检查频率，先预览一次。"
