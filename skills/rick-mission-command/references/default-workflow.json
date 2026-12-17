@@ -1,52 +1,45 @@
 {
-  "name": "mission-v2",
-  "start": "plan",
+  "commander": "Codex",
+  "root": "Codex 处理这个",
   "max_repairs": 2,
-  "steps": {
-    "plan": {
-      "agent": "Codex", "phrase": "Codex 处理这个",
-      "goal": "明确目标、边界与验收条件。缺信息就给出调研问题，否则交付可执行方案。",
-      "next": {"research": "research", "ready": "develop"}
+  "roles": {
+    "research": "read",
+    "develop": "write",
+    "integration": "write",
+    "test": "test",
+    "review": "read",
+    "accept": "accept"
+  },
+  "members": {
+    "Codex": {
+      "id": 9,
+      "roles": ["accept", "integration", "review"],
+      "phrase": "Codex 接单"
     },
-    "research": {
-      "agent": "WorkBuddy", "phrase": "WorkBuddy 调研这个",
-      "goal": "只读调研，给出来源、结论和未知项。",
-      "next": {"done": "design"}
+    "WorkBuddy": {
+      "id": 10,
+      "roles": ["research"],
+      "phrase": "WorkBuddy 接单"
     },
-    "design": {
-      "agent": "Codex", "phrase": "Codex 调研已完成，请继续",
-      "goal": "综合调研结果，给出五段式任务与可验证的验收标准。",
-      "next": {"ready": "develop"}
+    "ZCode": {
+      "id": 11,
+      "roles": ["develop"],
+      "phrase": "ZCode 接单"
     },
-    "develop": {
-      "agent": "ZCode", "phrase": "ZCode 处理这个",
-      "goal": "按已授权范围实现并自测，交付可供独立复测的版本和证据。",
-      "next": {"done": "test"}
+    "Hermes": {
+      "id": 12,
+      "roles": ["test"],
+      "phrase": "Hermes 接单"
     },
-    "test": {
-      "agent": "Hermes", "phrase": "Hermes 测试这个",
-      "goal": "按原始标准独立测试交付版本，列出实际结果和缺陷。",
-      "next": {"passed": "accept", "failed": "fix"}
+    "dsh": {
+      "id": 13,
+      "roles": ["research", "develop"],
+      "phrase": "dsh 接单"
     },
-    "fix": {
-      "agent": "ZCode", "phrase": "ZCode 修复这个",
-      "goal": "复现并修复具体缺陷，更新版本和回归证据。",
-      "next": {"done": "retest"}
-    },
-    "retest": {
-      "agent": "Hermes", "phrase": "Hermes 复测这个",
-      "goal": "在新版本上复测原问题并核对回归结果。",
-      "next": {"passed": "accept", "failed": "fix"}
-    },
-    "accept": {
-      "agent": "Codex", "phrase": "Codex 验收这个",
-      "goal": "核对原令、测试版本及证据，逐条说明验收结果。不得自动发布。",
-      "next": {"accepted": "complete", "rejected": "fix"}
-    },
-    "escalate": {
-      "agent": "Codex", "phrase": "Codex 接管这个",
-      "goal": "已达到返工上限。汇总未解决的问题与需要人作出的决定，停止派单。",
-      "next": {"blocked": "blocked"}
+    "DevB": {
+      "id": 14,
+      "roles": ["develop"],
+      "phrase": "DevB 接单"
     }
   }
 }

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_flow as flow
+import team_flow as parallel
 
 
 def now():
@@ -47,12 +48,13 @@ def parse(argv):
         if name == "init":
             v.add_argument("--repo", required=True)
             v.add_argument("--agent", required=True)
-            v.add_argument("--workflow", help="default or trusted workflow JSON file")
+            v.add_argument("--workflow", help="default, team, or trusted workflow JSON file")
             identities = v.add_mutually_exclusive_group()
             identities.add_argument("--member", action="append", help="Agent=GitHub numeric ID")
             identities.add_argument("--shared-account", type=int, help="explicitly bind all agents to this ID")
             v.add_argument("--auto-dispatch", action="store_true", help="authorize host handoff in schedule")
         required = name == "init"
+        v.add_argument("--team", type=Path, help="团队 JSON 配置，更新前须全员暂停并结清旧单")
         v.add_argument("--role")
         v.add_argument("--every", type=int, required=required, help="minutes")
         v.add_argument("--allow", type=int, action="append", required=required,
@@ -64,10 +66,18 @@ def parse(argv):
     v = verbs.add_parser("advance", help="preview or publish one verified transition")
     v.add_argument("--id", required=True, help="MC-issue-root-sequence")
     v.add_argument("--result", required=True)
+    v.add_argument("--plan", type=Path, help="团队任务清单 JSON 文件")
+    v.add_argument("--target", help="需返工的任务标识")
     ev = v.add_mutually_exclusive_group(required=True)
     ev.add_argument("--evidence")
     ev.add_argument("--evidence-file", type=Path)
     v.add_argument("--send", action="store_true")
+    v = verbs.add_parser("reassign", help="由指挥官将团队任务转交给其他合资格成员")
+    v.add_argument("--id", required=True, help="MC-issue-root-sequence")
+    v.add_argument("--to", required=True)
+    v.add_argument("--evidence", required=True)
+    v.add_argument("--send", action="store_true")
+    v.set_defaults(evidence_file=None)
     v = verbs.add_parser("trace", help="verify latest or selected chain on GitHub")
     v.add_argument("--issue", type=int)
     v.add_argument("--id")
@@ -84,12 +94,30 @@ STOP = {"取消派单", "暂停处理"}
 
 def configure(args, before):
     cfg = dict(before)
+    manual = any(getattr(args, k) is not None for k in ("role", "phrase", "other"))
     if args.verb == "init":
-        if args.workflow:
+        if args.team is not None or args.workflow == "team":
+            if args.team is None or args.workflow not in (None, "team", "default"):
+                raise ValueError("团队配置用 --team 文件，可搭配 --workflow team")
+            if manual or args.member or args.shared_account is not None:
+                raise ValueError("团队成员、账号、角色和口令须统一写在 --team 文件中")
+            args.workflow = "team"
+            cfg.update(parallel.setup(args, before))
+        elif args.workflow:
             cfg.update(flow.setup(args))
         elif args.member or args.shared_account is not None or args.auto_dispatch or not (args.role and args.phrase):
             raise ValueError("单人模式需要 --role 和 --phrase。团队模式使用 --workflow default 与 --member")
-    elif "workflow" in before and (args.allow or args.other or args.phrase or args.role):
+    elif before.get("parallel"):
+        if manual or args.allow is not None:
+            raise ValueError("团队档案不能单独修改授权人、角色或口令")
+        if args.team is not None:
+            args.workflow = "team"
+            args.agent, args.repo, args.allow = before["agent"], before["repo"], before["allow"]
+            args.auto_dispatch = before.get("auto_dispatch", False)
+            cfg.update(parallel.setup(args, before))
+    elif args.team is not None:
+        raise ValueError("只有用 --team 初始化的团队档案才能更新团队配置")
+    elif "workflow" in before and (args.allow or manual):
         raise ValueError("团队模式仅支持单独改频率。变更授权与口令须为全员建立同期新配置")
     for key in ("repo", "agent", "role", "every", "allow", "phrase", "other"):
         val = getattr(args, key, None)
@@ -121,7 +149,8 @@ def timeline(cfg, issue, target=None):
     if "pull_request" in info:
         return {"status": "invalid", "reason": "忽略 PR", "commands": []}
     rows = gh(path + "/comments?per_page=100", pages=True)
-    report = flow.replay(cfg, issue, rows, target)
+    replay = parallel.replay if cfg.get("parallel") else flow.replay
+    report = replay(cfg, issue, rows, target)
     report["open"] = info.get("state") == "open"
     return report
 
@@ -129,9 +158,9 @@ def timeline(cfg, issue, target=None):
 def trace(cfg, args):
     issue = args.issue
     if args.id:
-        match = re.fullmatch(r"MC-([1-9][0-9]*)-([1-9][0-9]*)-[0-9]{2}", args.id)
+        match = re.fullmatch(r"MC-([1-9][0-9]*)-([1-9][0-9]*)-[0-9]{2,3}", args.id)
         if not match or (issue is not None and int(match[1]) != issue):
-            raise ValueError("编号应为 MC-工单号-首令评论ID-两位序号，且与 Issue 一致")
+            raise ValueError("编号应为 MC-工单号-首令评论ID-两至三位序号，且与 Issue 一致")
         issue = int(match[1])
     if issue is None or ((args.expect is not None or args.agent is not None) and not args.id):
         raise ValueError("按 --issue 或 --id 追踪。校验口令或执行者时必须给出 --id")
@@ -263,7 +292,7 @@ def scan(state, preview):
     queue = state["queue"]
     for c in comments:
         if (not authorized(cfg, c) or first(c) not in cfg["phrase"] or not unedited(c)
-                or "<!-- rmc2" in c["body"]
+                or "<!-- rmc2" in c["body"] or "<!-- rmc3" in c["body"]
                 or c["created_at"] <= iso(state["from"])):
             continue
         number = c["issue_url"].lower().removeprefix(url.lower())
@@ -352,7 +381,18 @@ def schedule(cfg, path):
     args = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()),
             "-p", str(path.resolve()), "poll"]
     handover = "按技能执行、验证、交接和 finish。"
-    if "workflow" in cfg:
+    if cfg.get("parallel"):
+        handover = (
+            "先用 check 核对命令、依赖和上游证据。指挥官领取规划任务后，"
+            "按团队角色、依赖、写入范围、测试和验收条件编制任务清单，"
+            "用 advance --id 当前编号 --result ready --plan 清单文件 --evidence 规划依据 预览。"
+            "成员只处理当前任务，写入限于获授权的 paths，使用独立工作目录，"
+            "写入前和交付前复查 check。按当前 command_id、允许结果和公开证据执行 advance 预览。"
+            + ("只在已授权的团队范围内核对后加 --send 发送一次，结果不明先用 reconcile 核查。"
+               if cfg.get("auto_dispatch") else "只生成交接草稿，不得发送后续指令。")
+            + "发现冲突先停写并报告。不得擅自转派、扩大权限、合并或发布。"
+        )
+    elif "workflow" in cfg:
         handover = ("按技能核对原令、执行、复核版本和证据。用当前 command_id、合法结果和公开证据执行 advance 预览，"
                     + ("按已授权的默认流程核对后带 --send 发布一次，失败只用 reconcile 查证。"
                        if cfg["auto_dispatch"] else "仅生成草稿，不得发送。")
@@ -379,11 +419,18 @@ def execute(args, conn):
         cfg = configure(args, {})
         conn.execute("CREATE TABLE profile (id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
         stamp = now()
+        if cfg.get("parallel"):
+            cfg["activated"] = iso(stamp)
         state = dict(config=cfg, enabled=False, active=None, queue={}, seen={}, last=0,
                      cursor=stamp, **{"from": stamp})
     else:
         state = json.loads(conn.execute("SELECT data FROM profile WHERE id=1").fetchone()[0])
         cfg = state["config"]
+    if cfg.get("parallel") and cmd in {
+            "preview", "poll", "check", "reconcile", "advance", "reassign", "finish"}:
+        return parallel.execute(args, conn, state, gh, now, iso, timeline, save)
+    if cmd == "reassign" or (cmd == "advance" and (args.plan is not None or args.target is not None)):
+        raise ValueError("只有 --team 团队档案支持 reassign、--plan 或 --target")
     task = state["active"]
     team = "workflow" in cfg
     scan_once = scan_team if team else scan
@@ -400,10 +447,16 @@ def execute(args, conn):
     if cmd == "schedule":
         return schedule(cfg, args.profile)
     if cmd == "update":
-        if state["enabled"] or task:
-            raise ValueError("先暂停并处理在途任务，再修改配置")
+        if state["enabled"] or task or state.get("sending"):
+            raise ValueError("先暂停、处理在途任务并核实待发送记录，再修改配置")
         state["config"] = configure(args, cfg)
-        if args.allow or args.phrase or args.other or args.role:
+        if args.team is not None:
+            stamp = now()
+            state["config"]["activated"] = iso(stamp)
+            state["config"]["previous"] = [*cfg.get("previous", []),
+                {"until": iso(stamp), **{k: cfg[k] for k in ("activated", "team", "members", "flow_id")}}]
+            state.update(queue={}, seen={}, last=0, cursor=stamp, **{"from": stamp})
+        elif args.allow or args.phrase or args.other or args.role:
             state.update(queue={}, cursor=now(), **{"from": now()})
     elif cmd in {"start", "pause"}:
         state["enabled"] = cmd == "start"

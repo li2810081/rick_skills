@@ -1,4 +1,4 @@
 interface:
   display_name: "Rick Mission Command · 任务式指挥"
-  short_description: "在 Issue 中按编号查验命令，安排多 Agent 接力、返工和验收"
+  short_description: "同一条 Issue 多人并行调研、开发和复测，按编号查令、改派和返工"
   default_prompt: "使用 $rick-mission-command 为当前项目预览默认工作流、角色账号和检查频率，暂不启用。"

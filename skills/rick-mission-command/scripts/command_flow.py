@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "references" / "default-workflow.json"
+TEMPLATE = Path(__file__).resolve().parents[1] / "references" / "serial-v2.json"
 STOP = {"取消派单", "暂停处理"}
 LIMIT = 24
 
@@ -20,7 +20,8 @@ def digest(*items):
 
 def setup(args):
     default = json.loads(TEMPLATE.read_text(encoding="utf-8"))
-    wf = default if args.workflow == "default" else json.loads(
+    legacy = args.workflow == "default" or Path(args.workflow).resolve() == TEMPLATE.with_name("default-workflow.json")
+    wf = default if legacy else json.loads(
         Path(args.workflow).read_text(encoding="utf-8-sig"))
     if (not isinstance(wf, dict) or wf.get("start") != "plan" or
             not isinstance(wf.get("steps"), dict) or set(wf["steps"]) != set(default["steps"]) or
