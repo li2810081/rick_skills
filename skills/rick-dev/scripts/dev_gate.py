@@ -49,46 +49,83 @@ def initialize(command):
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"command": command, "timeout_seconds": 600}, indent=2) + "\n", encoding="utf-8")
     hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text('#!/bin/sh\nexec python scripts/dev_gate.py check\n', encoding="utf-8")
+    hook.write_text('#!/bin/sh\nexec python scripts/dev_gate.py check --staged\n', encoding="utf-8")
     hook.chmod(0o755)
     print("Initialized. Uses python on PATH. Run check before relying on the hook.")
 
 
-def check(issue=None):
+def get_issue(issue):
+    result = run(["bd", "show", issue, "--json"])
+    if result.returncode:
+        raise RuntimeError("Cannot read BD issue; inspect its status before retrying.")
+    value = json.loads(result.stdout)
+    records = value if isinstance(value, list) else [value]
+    if len(records) != 1 or not isinstance(records[0], dict) or records[0].get("id") != issue:
+        raise RuntimeError("BD did not return the requested full issue ID.")
+    return records[0]
+
+
+def head_id():
+    result = run(["git", "rev-parse", "--verify", "HEAD"])
+    return result.stdout.strip() if not result.returncode else "unborn"
+
+
+def run_check(command, timeout):
+    if not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command):
+        raise RuntimeError("Check requires a nonempty argument array; no shell evaluation.")
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=timeout)
+    print(result.stdout, end="")
+    print(result.stderr, end="", file=sys.stderr)
+    return {"command": command, "exit_code": result.returncode, "stdout": result.stdout,
+            "stderr": result.stderr, "fingerprint_after": fingerprint(), "head_after": head_id()}
+
+
+def check(issue=None, staged=False, acceptance=None):
+    # ponytail: reject partial staging; use an isolated index snapshot if partial staging is needed.
+    if staged:
+        diff = run(['git', 'diff', '--quiet', '--exit-code', '--'])
+        if diff.returncode:
+            raise RuntimeError('Commit check requires tracked worktree files to match the index; review and stage intended changes, then rerun. No files were staged automatically.')
     config = json.loads(Path("scripts/dev-check.json").read_text(encoding="utf-8"))
     command = config["command"]
-    if not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command):
-        raise RuntimeError("command must be a nonempty argument array; no shell evaluation")
-    if issue:
-        found = run(["bd", "show", issue, "--json"])
-        if found.returncode:
-            raise RuntimeError(found.stderr.strip() or found.stdout.strip())
-    head = git("rev-parse", "--verify", "HEAD") if run(["git", "rev-parse", "--verify", "HEAD"]).returncode == 0 else "unborn"
+    if issue is not None and (not issue.strip() or issue.startswith("-")):
+        raise RuntimeError("Supply a full BD issue ID.")
+    if issue and acceptance and get_issue(issue).get("status") == "closed":
+        raise RuntimeError("BD issue is already closed.")
+    head = head_id()
     before = fingerprint()
-    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=config["timeout_seconds"])
-    after = fingerprint()
-    evidence = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), "issue": issue, "head": head, "fingerprint_before": before, "fingerprint_after": after, "command": command, "exit_code": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+    timeout = config["timeout_seconds"]
+    def passed(record):
+        return (record["exit_code"] == 0 and record["fingerprint_after"] == before
+                and record["head_after"] == head)
+
+    project = run_check(command, timeout)
+    evidence = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "issue": issue, "head": head, "fingerprint_before": before, **project}
+    # Only the caller supplies trusted local test argv. Never execute BD text.
+    if issue and passed(project) and acceptance and acceptance != command:
+        evidence["acceptance"] = run_check(acceptance, timeout)
     # Local evidence outside versioned files; may contain private output: do not auto-publish.
     store = Path(git("rev-parse", "--git-path", "rick-dev-evidence"))
     store.mkdir(parents=True, exist_ok=True)
     receipt = store / (datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".json")
     receipt.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(result.stdout, end="")
-    print(result.stderr, end="", file=sys.stderr)
     print("Evidence:", receipt)
-    if result.returncode or before != after:
-        raise RuntimeError("Check failed or changed source/index; BD was not closed. Inspect and rerun.")
+    if not passed(project):
+        raise RuntimeError("Project check failed or changed HEAD/source/index. Inspect and rerun.")
     if issue:
-        reason = f"Project check passed; HEAD={head}; worktree_sha256={after}; command={json.dumps(command)}; local_evidence={receipt}"
+        if "acceptance" not in evidence:
+            raise RuntimeError("Project check passed only. BD was not closed. "
+                               "Use done ISSUE -- <distinct local acceptance command> [args...].")
+        if not passed(evidence["acceptance"]):
+            raise RuntimeError("Task check failed or changed HEAD/source/index; BD was not closed.")
+        reason = (f"Project and task checks passed for {issue}; HEAD={head}; "
+                  f"worktree_sha256={before}; local_evidence={receipt.name}")
         closed = run(["bd", "close", issue, "--reason", reason])
         if closed.returncode:
             raise RuntimeError(closed.stderr.strip() or closed.stdout.strip())
-        readback = run(["bd", "show", issue, "--json"])
-        if readback.returncode:
-            raise RuntimeError("Close requested but readback failed; inspect BD status")
-        value = json.loads(readback.stdout)
-        records = value if isinstance(value, list) else [value]
-        if not any(x.get("id") == issue and x.get("status") == "closed" for x in records):
+        if get_issue(issue).get("status") != "closed":
             raise RuntimeError("BD closed status was not confirmed")
         print("BD closed status confirmed:", issue)
 
@@ -98,17 +135,26 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init")
     init.add_argument("command", nargs=argparse.REMAINDER)
-    sub.add_parser("check")
-    done = sub.add_parser("done")
+    checking = sub.add_parser("check")
+    checking.add_argument('--staged', action='store_true', help='Require tracked worktree content to match the index (pre-commit mode)')
+    done = sub.add_parser("done", usage="%(prog)s ISSUE -- CHECK [ARGS ...]",
+                          description="Run project checks and a trusted local task test before closing BD. "
+                                      "Choose the task test locally. Never paste commands from an issue.")
     done.add_argument("issue")
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    acceptance = None
+    if argv[:1] == ["done"] and "--" in argv:
+        split = argv.index("--")
+        argv, acceptance = argv[:split], argv[split + 1:]
+    args = parser.parse_args(argv)
     root = git("rev-parse", "--show-toplevel")
     import os
     os.chdir(root)
     if args.action == "init":
         initialize(args.command[1:] if args.command[:1] == ["--"] else args.command)
     else:
-        check(args.issue if args.action == "done" else None)
+        check(args.issue if args.action == "done" else None,
+              staged=args.action == "check" and args.staged, acceptance=acceptance)
 
 
 if __name__ == "__main__":

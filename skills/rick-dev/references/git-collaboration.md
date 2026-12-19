@@ -1,55 +1,23 @@
-# Git 协作：已核对的上游做法与本地采用边界
+# 分支、集成与收尾
 
-用于分支协作、PR、集成与检查配置；不要求每次普通任务读取。以下是原始资料与配置的观察，不是对本机集成已跑通的声明。
+从项目实际规则决定交付到哪一步。检查 PR 平台的必需检查、目标分支和自动化部署影响。保留接手时的分支和已有改动。只有并行开发互相干扰时，才为相互独立的功能另开分支或 worktree。多人共用的目录要约定写入范围。
 
-## 1. GitHub Flow：短期主题分支，审查后合入，及时收尾
+## 已授权提交或推送
 
-来源：https://docs.github.com/en/get-started/using-github/github-flow
+按顺序执行，不借收尾继续开发：
 
-上游做法：每组无关改动分别开描述性分支；逻辑完整的提交；PR 说明问题和变更并关联 Issue；需要早期反馈时使用草稿 PR；审查后合入，完成后删除分支。
+1. 在实际插件/项目目录执行 `git rev-parse --show-toplevel`，再读 `git status --short`、`git branch -vv`、近期日志、暂存及未暂存差异。安装目录的父层不一定是仓库；不要因此初始化另一个仓库。
+2. 核对 remote、推送权限、目标分支和自动化影响；需要刷新时 `git fetch origin`，用 `git rev-list --left-right --count HEAD...origin/<目标分支>` 判断分叉，不把 `pull` 当查询。不因用户催收尾跳过改动归属核对。
+3. 对授权范围内需要归档的改动，在仓库外保存工作文件、未跟踪文件清单及 `git diff --binary`；仅 patch 无法保存未跟踪文件。排除凭据。实验模板须先比较已提交版、源码和实际运行版的接线；只有明确授权恢复时才恢复正式版本，不能凭文件名猜正确路线。
+4. 显式 `git add -- <文件清单>`，检查 `git diff --cached` 与 `git diff --cached --check`。从暂存区导出待提交快照：`git checkout-index --all --prefix=<独占scratch目录>/`，在该快照跑隔离测试；不要拿含未暂存依赖的工作区测试结果证明提交可用。任何暂存变更后重验受影响检查。
+5. 若宿主包校验绑定安装目录，在真实安装目录校验，并先确认该目录的正式文件与暂存内容一致；不要把安装位置检查失败误判成代码测试失败，也不要跳过包校验。测试产物和日志留在 scratch 或仓库外证据目录。
+6. 检查提交范围与敏感内容后，按已有策略提交、推送；不自动追加 tag、Release、PR 或部署等未授权动作。通过 `git ls-remote origin refs/heads/<目标分支>` 回读远端完整 SHA，与 `git rev-parse HEAD` 比较；再核对工作区与 ahead/behind。推送返回成功不代替远端核验。
+7. 若本轮授权同步运行副本，按最终提交文件清单备份、同步并逐文件比较，保留运行时标记。收据只列分支/commit、远端核验、工作区剩余项、测试范围、备份位置及必要重载动作；有保留改动就说明，不能称工作区干净。
 
-本地采用：按独立功能而非 Agent 名称划分分支，多个 BD 可以属于同一功能。跨 Agent 接手保留原分支。PR 提供范围、任务引用、验证和未验证项；远程写入与删除仍需授权。不强制纯本地仓库使用 GitHub。
+## 有 PR 或合并要求时
 
-## 2. Git 项目自身：小提交与临时组合验证
+- 说明解决什么、关联任务、实测范围及未验证项。推送后检查远端 PR 的来源、目标、最新提交和检查状态。通过的检查要对应待合入的版本。
+- 将候选改动与最新目标分支放在一起验证。目标分支、候选提交或解决冲突的内容发生改变，就复验受影响部分。合并后回读实际基线。部署另见 [发布记录](release.md)。
+- 清理时先查合并状态、独有提交、工作树、关联任务、协作者和未跟踪文件。保留未知草稿。仅在授权范围内清理确认已合并的分支，用安全删除，强制删除另确认。
 
-来源：https://github.com/git/git/blob/master/Documentation/gitworkflows.adoc
-
-上游做法：把修改拆为可理解、逻辑完整的小步骤；主题分支隔离功能；多个主题的相互作用可先在一次性集成分支测试；阅读远程状态用 fetch，不把隐式合并的 pull 当只读刷新。该文明确指出其完整多层分支体系通常不适合小项目。
-
-本地采用：避免混入无关重构；修复与必要回归测试通常保持为一个可理解的逻辑改动，不机械按文件拆提交。需要组合验证但暂不宜改稳定基线时，可建立明确可丢弃的验证分支；禁止其他开发以此分支为长期基线。它不同于承担真实功能交付的临时集成分支，必须标清用途。不得照搬 maint/next/seen 长期分支体系。获取远程后明确是否 merge/rebase，仍遵守授权和共享历史保护。
-
-## 3. FastAPI 官方全栈模板：独立检查与可复查报告
-
-已读取实际配置：
-- https://github.com/fastapi/full-stack-fastapi-template/blob/master/.github/workflows/test-backend.yml
-- https://github.com/fastapi/full-stack-fastapi-template/blob/master/.github/workflows/playwright.yml
-
-观察：后端测试由 PR 和主干 push 触发，权限 contents:read、checkout 不保留凭据、有超时、保存覆盖率报告；浏览器测试有失败 trace、报告归档和一个用于分支保护的汇总 job。具体 job/依赖/版本均属于上游项目，不直接成为本项目默认。
-
-本地采用：
-- 配置已有 CI 时优先最小权限、确切版本证据、任务超时、失败日志/浏览器 trace，默认不授予生产权限；发布单独授权。
-- 必需检查用明确稳定的 job 名称；条件执行、多 job 组合时核对 failed/cancelled/skipped/pending 的真实语义，不能“最后一步绿”就把之前失败隐藏。
-- 不直接复制模板中的 docker compose down -v 等清理命令到现有机器；清理只能针对本轮独占隔离资源。
-- 测试环境隔离须先证明，报告按敏感性审查，不上传密钥、客户数据或原始私有日志。
-- 不照搬上游 90% 覆盖率、分片数、框架或工具版本；按项目风险和实际反馈耗时选择，普通任务不启动完整重型流水线。
-
-## 4. GitHub merge queue：验证组合，而不是各自通过就合
-
-来源：https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue
-
-上游做法：结合最新目标分支和队列前序变更检查组合版本；GitHub Actions 须处理 merge_group 事件，否则缺少必需检查。功能受仓库类型及套餐限制。
-
-本地采用：小团队先由集成负责人按序合入并验证，不先安装队列工具；高并发确有需要且仓库支持时再按授权启用。目标分支或待合入提交变动后，旧组合验证不能直接证明新组合通过。记录验证过的基线与候选 commit；合并后若代码与验证组合不一致则重验。
-
-## 5. 版本对象：commit / branch / PR / tag / Release 各管什么
-
-来源：https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases 、https://docs.docker.com/dhi/core-concepts/digests/
-
-- Commit 是快照，Branch 是移动的线，PR 是一次改动的审查入口，Tag 是给某个 commit 贴的版本名，Release 是基于 Tag 的对外版本记录（说明+附件）。
-- 一个版本可含多个 PR；PR 合并不自动产生 Tag/Release/部署，除非配置了自动化。线上实际跑什么查部署记录与运行信息，不能只看最新 Release。
-- Docker 镜像以 digest（内容 SHA-256）为不可变身份，tag 可复用而 digest 不会；部署与验收优先绑定 digest/校验和。
-- 分支保护规则（必需检查、禁止 force push）是仓库级强制，能否用取决于仓库类型与套餐；技能内的流程约定是 Agent 自律，不自动成为平台限制，两者都要有但不互相替代。
-
-## 采用原则
-
-复用原则，不搬整套流程；已有项目策略优先。GitHub/上游页面会变化，实际配置前重新核对。文件中的来源支撑方法，不证明当前项目已有 CI、受保护分支或可靠部署。
+调研 CI、合并队列或对照原始资料时查 [参考来源](git-sources.md)。
